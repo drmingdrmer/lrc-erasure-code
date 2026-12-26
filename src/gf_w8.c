@@ -12,6 +12,9 @@
 #include "gf_w8.h"
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(INTEL_SSSE3) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#endif
 
 #define AB2(ip, am1 ,am2, b, t1, t2) {\
   t1 = (b << 1) & am1;\
@@ -978,11 +981,135 @@ gf_w8_table_multiply_region(gf_t *gf, void *src, void *dest, gf_val_32_t val, in
 }
 
 #ifdef INTEL_SSSE3
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target("avx2")))
+static void
+gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_top,
+                                      const uint8_t *bh, const uint8_t *bl, int xor)
+{
+  __m256i mth = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bh));
+  __m256i mtl = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)bl));
+  __m256i loset = _mm256_set1_epi8(0x0f);
+
+  if (xor) {
+    while (s_top - sptr >= 128) {
+      __m256i v0 = _mm256_loadu_si256((const __m256i *)(sptr));
+      __m256i v1 = _mm256_loadu_si256((const __m256i *)(sptr + 32));
+      __m256i v2 = _mm256_loadu_si256((const __m256i *)(sptr + 64));
+      __m256i v3 = _mm256_loadu_si256((const __m256i *)(sptr + 96));
+
+      __m256i r0 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v0)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v0, 4))));
+      __m256i r1 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v1)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v1, 4))));
+      __m256i r2 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v2)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v2, 4))));
+      __m256i r3 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v3)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v3, 4))));
+
+      r0 = _mm256_xor_si256(r0, _mm256_loadu_si256((const __m256i *)(dptr)));
+      r1 = _mm256_xor_si256(r1, _mm256_loadu_si256((const __m256i *)(dptr + 32)));
+      r2 = _mm256_xor_si256(r2, _mm256_loadu_si256((const __m256i *)(dptr + 64)));
+      r3 = _mm256_xor_si256(r3, _mm256_loadu_si256((const __m256i *)(dptr + 96)));
+
+      _mm256_storeu_si256((__m256i *)(dptr), r0);
+      _mm256_storeu_si256((__m256i *)(dptr + 32), r1);
+      _mm256_storeu_si256((__m256i *)(dptr + 64), r2);
+      _mm256_storeu_si256((__m256i *)(dptr + 96), r3);
+      sptr += 128;
+      dptr += 128;
+    }
+    while (s_top - sptr >= 32) {
+      __m256i va = _mm256_loadu_si256((const __m256i *)sptr);
+      __m256i r = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, va)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(va, 4))));
+      r = _mm256_xor_si256(r, _mm256_loadu_si256((const __m256i *)dptr));
+      _mm256_storeu_si256((__m256i *)dptr, r);
+      sptr += 32;
+      dptr += 32;
+    }
+    if (s_top - sptr >= 16) {
+      __m128i mth128 = _mm256_castsi256_si128(mth);
+      __m128i mtl128 = _mm256_castsi256_si128(mtl);
+      __m128i loset128 = _mm256_castsi256_si128(loset);
+      __m128i va = _mm_load_si128((const __m128i *)sptr);
+      __m128i r = _mm_xor_si128(
+          _mm_shuffle_epi8(mtl128, _mm_and_si128(loset128, va)),
+          _mm_shuffle_epi8(mth128, _mm_and_si128(loset128, _mm_srli_epi64(va, 4))));
+      r = _mm_xor_si128(r, _mm_load_si128((const __m128i *)dptr));
+      _mm_store_si128((__m128i *)dptr, r);
+    }
+  } else {
+    while (s_top - sptr >= 128) {
+      __m256i v0 = _mm256_loadu_si256((const __m256i *)(sptr));
+      __m256i v1 = _mm256_loadu_si256((const __m256i *)(sptr + 32));
+      __m256i v2 = _mm256_loadu_si256((const __m256i *)(sptr + 64));
+      __m256i v3 = _mm256_loadu_si256((const __m256i *)(sptr + 96));
+
+      __m256i r0 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v0)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v0, 4))));
+      __m256i r1 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v1)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v1, 4))));
+      __m256i r2 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v2)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v2, 4))));
+      __m256i r3 = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, v3)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(v3, 4))));
+
+      _mm256_storeu_si256((__m256i *)(dptr), r0);
+      _mm256_storeu_si256((__m256i *)(dptr + 32), r1);
+      _mm256_storeu_si256((__m256i *)(dptr + 64), r2);
+      _mm256_storeu_si256((__m256i *)(dptr + 96), r3);
+      sptr += 128;
+      dptr += 128;
+    }
+    while (s_top - sptr >= 32) {
+      __m256i va = _mm256_loadu_si256((const __m256i *)sptr);
+      __m256i r = _mm256_xor_si256(
+          _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, va)),
+          _mm256_shuffle_epi8(mth, _mm256_and_si256(loset, _mm256_srli_epi64(va, 4))));
+      _mm256_storeu_si256((__m256i *)dptr, r);
+      sptr += 32;
+      dptr += 32;
+    }
+    if (s_top - sptr >= 16) {
+      __m128i mth128 = _mm256_castsi256_si128(mth);
+      __m128i mtl128 = _mm256_castsi256_si128(mtl);
+      __m128i loset128 = _mm256_castsi256_si128(loset);
+      __m128i va = _mm_load_si128((const __m128i *)sptr);
+      __m128i r = _mm_xor_si128(
+          _mm_shuffle_epi8(mtl128, _mm_and_si128(loset128, va)),
+          _mm_shuffle_epi8(mth128, _mm_and_si128(loset128, _mm_srli_epi64(va, 4))));
+      _mm_store_si128((__m128i *)dptr, r);
+    }
+  }
+}
+
+static inline int gf_w8_has_avx2(void)
+{
+  static int avx2_state = -1;
+  int state = __atomic_load_n(&avx2_state, __ATOMIC_RELAXED);
+  if (state < 0) {
+    state = __builtin_cpu_supports("avx2") ? 1 : 0;
+    __atomic_store_n(&avx2_state, state, __ATOMIC_RELAXED);
+  }
+  return state;
+}
+#endif
+
 static
   void
 gf_w8_split_multiply_region_sse(gf_t *gf, void *src, void *dest, gf_val_32_t val, int bytes, int xor)
 {
-  uint8_t *bh, *bl, *sptr, *dptr;
+  uint8_t *bh, *bl, *sptr, *dptr, *s_top;
   __m128i  loset, t1, r, va, mth, mtl;
   struct gf_w8_half_table_data *htd;
   gf_region_data rd;
@@ -1002,13 +1129,44 @@ gf_w8_split_multiply_region_sse(gf_t *gf, void *src, void *dest, gf_val_32_t val
 
   sptr = rd.s_start;
   dptr = rd.d_start;
+  s_top = (uint8_t *) rd.s_top;
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  if (gf_w8_has_avx2() && (s_top - sptr) >= 32) {
+    gf_w8_split_multiply_region_avx2_core(sptr, dptr, s_top, bh, bl, xor);
+    gf_do_final_region_alignment(&rd);
+    return;
+  }
+#endif
 
   mth = _mm_loadu_si128 ((__m128i *)(bh));
   mtl = _mm_loadu_si128 ((__m128i *)(bl));
   loset = _mm_set1_epi8 (0x0f);
 
   if (xor) {
-    while (sptr < (uint8_t *) rd.s_top) {
+    while (s_top - sptr >= 64) {
+      __m128i v0 = _mm_load_si128 ((__m128i *)(sptr));
+      __m128i v1 = _mm_load_si128 ((__m128i *)(sptr + 16));
+      __m128i v2 = _mm_load_si128 ((__m128i *)(sptr + 32));
+      __m128i v3 = _mm_load_si128 ((__m128i *)(sptr + 48));
+
+      __m128i r0 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v0)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v0, 4))));
+      __m128i r1 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v1)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v1, 4))));
+      __m128i r2 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v2)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v2, 4))));
+      __m128i r3 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v3)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v3, 4))));
+
+      _mm_store_si128 ((__m128i *)(dptr),      _mm_xor_si128(r0, _mm_load_si128((__m128i *)(dptr))));
+      _mm_store_si128 ((__m128i *)(dptr + 16), _mm_xor_si128(r1, _mm_load_si128((__m128i *)(dptr + 16))));
+      _mm_store_si128 ((__m128i *)(dptr + 32), _mm_xor_si128(r2, _mm_load_si128((__m128i *)(dptr + 32))));
+      _mm_store_si128 ((__m128i *)(dptr + 48), _mm_xor_si128(r3, _mm_load_si128((__m128i *)(dptr + 48))));
+      dptr += 64;
+      sptr += 64;
+    }
+    while (sptr < s_top) {
       va = _mm_load_si128 ((__m128i *)(sptr));
       t1 = _mm_and_si128 (loset, va);
       r = _mm_shuffle_epi8 (mtl, t1);
@@ -1022,7 +1180,29 @@ gf_w8_split_multiply_region_sse(gf_t *gf, void *src, void *dest, gf_val_32_t val
       sptr += 16;
     }
   } else {
-    while (sptr < (uint8_t *) rd.s_top) {
+    while (s_top - sptr >= 64) {
+      __m128i v0 = _mm_load_si128 ((__m128i *)(sptr));
+      __m128i v1 = _mm_load_si128 ((__m128i *)(sptr + 16));
+      __m128i v2 = _mm_load_si128 ((__m128i *)(sptr + 32));
+      __m128i v3 = _mm_load_si128 ((__m128i *)(sptr + 48));
+
+      __m128i r0 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v0)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v0, 4))));
+      __m128i r1 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v1)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v1, 4))));
+      __m128i r2 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v2)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v2, 4))));
+      __m128i r3 = _mm_xor_si128(_mm_shuffle_epi8(mtl, _mm_and_si128(loset, v3)),
+                                 _mm_shuffle_epi8(mth, _mm_and_si128(loset, _mm_srli_epi64(v3, 4))));
+
+      _mm_store_si128 ((__m128i *)(dptr),      r0);
+      _mm_store_si128 ((__m128i *)(dptr + 16), r1);
+      _mm_store_si128 ((__m128i *)(dptr + 32), r2);
+      _mm_store_si128 ((__m128i *)(dptr + 48), r3);
+      dptr += 64;
+      sptr += 64;
+    }
+    while (sptr < s_top) {
       va = _mm_load_si128 ((__m128i *)(sptr));
       t1 = _mm_and_si128 (loset, va);
       r = _mm_shuffle_epi8 (mtl, t1);

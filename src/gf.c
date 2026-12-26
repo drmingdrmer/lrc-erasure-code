@@ -11,6 +11,9 @@
 #include "gf_int.h"
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(INTEL_SSE2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#endif
 
 int _gf_errno = GF_E_DEFAULT;
 
@@ -898,6 +901,65 @@ void gf_multby_zero(void *dest, int bytes, int xor)
 
 static void gf_unaligned_xor(void *src, void *dest, int bytes);
 
+#if defined(INTEL_SSE2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target("avx2")))
+static void gf_xor_region_avx2(const uint8_t *s8, uint8_t *d8, int bytes)
+{
+  int rem = bytes;
+
+  while (rem >= 128) {
+    __m256i s0 = _mm256_loadu_si256((const __m256i *)(s8));
+    __m256i s1 = _mm256_loadu_si256((const __m256i *)(s8 + 32));
+    __m256i s2 = _mm256_loadu_si256((const __m256i *)(s8 + 64));
+    __m256i s3 = _mm256_loadu_si256((const __m256i *)(s8 + 96));
+    __m256i d0 = _mm256_loadu_si256((const __m256i *)(d8));
+    __m256i d1 = _mm256_loadu_si256((const __m256i *)(d8 + 32));
+    __m256i d2 = _mm256_loadu_si256((const __m256i *)(d8 + 64));
+    __m256i d3 = _mm256_loadu_si256((const __m256i *)(d8 + 96));
+    _mm256_storeu_si256((__m256i *)(d8),      _mm256_xor_si256(d0, s0));
+    _mm256_storeu_si256((__m256i *)(d8 + 32), _mm256_xor_si256(d1, s1));
+    _mm256_storeu_si256((__m256i *)(d8 + 64), _mm256_xor_si256(d2, s2));
+    _mm256_storeu_si256((__m256i *)(d8 + 96), _mm256_xor_si256(d3, s3));
+    s8 += 128;
+    d8 += 128;
+    rem -= 128;
+  }
+  while (rem >= 32) {
+    __m256i sv = _mm256_loadu_si256((const __m256i *)s8);
+    __m256i dv = _mm256_loadu_si256((const __m256i *)d8);
+    _mm256_storeu_si256((__m256i *)d8, _mm256_xor_si256(dv, sv));
+    s8 += 32;
+    d8 += 32;
+    rem -= 32;
+  }
+  while (rem >= 16) {
+    __m128i sv = _mm_loadu_si128((const __m128i *)s8);
+    __m128i dv = _mm_loadu_si128((const __m128i *)d8);
+    _mm_storeu_si128((__m128i *)d8, _mm_xor_si128(dv, sv));
+    s8 += 16;
+    d8 += 16;
+    rem -= 16;
+  }
+  while (rem > 0) {
+    *d8 ^= *s8;
+    s8++;
+    d8++;
+    rem--;
+  }
+}
+
+static inline int gf_xor_has_avx2(void)
+{
+  static int avx2_state = -1;
+  int state = __atomic_load_n(&avx2_state, __ATOMIC_RELAXED);
+  if (state < 0) {
+    state = __builtin_cpu_supports("avx2") ? 1 : 0;
+    __atomic_store_n(&avx2_state, state, __ATOMIC_RELAXED);
+  }
+  return state;
+}
+#endif
+
 void gf_multby_one(void *src, void *dest, int bytes, int xor) 
 {
 #ifdef   INTEL_SSE2
@@ -919,12 +981,34 @@ void gf_multby_one(void *src, void *dest, int bytes, int xor)
   int abytes;
   s8 = (uint8_t *) src;
   d8 = (uint8_t *) dest;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+  if (bytes >= 32 && gf_xor_has_avx2()) {
+    gf_xor_region_avx2(s8, d8, bytes);
+    return;
+  }
+#endif
   if (uls % 16 == uld % 16) {
     gf_set_region_data(&rd, NULL, src, dest, bytes, 1, xor, 16);
     while (s8 != rd.s_start) {
       *d8 ^= *s8;
       d8++;
       s8++;
+    }
+    while ((uint8_t *) rd.s_top - s8 >= 64) {
+      __m128i s0 = _mm_load_si128((__m128i *)(s8));
+      __m128i s1 = _mm_load_si128((__m128i *)(s8 + 16));
+      __m128i s2 = _mm_load_si128((__m128i *)(s8 + 32));
+      __m128i s3 = _mm_load_si128((__m128i *)(s8 + 48));
+      __m128i d0 = _mm_load_si128((__m128i *)(d8));
+      __m128i d1 = _mm_load_si128((__m128i *)(d8 + 16));
+      __m128i d2 = _mm_load_si128((__m128i *)(d8 + 32));
+      __m128i d3 = _mm_load_si128((__m128i *)(d8 + 48));
+      _mm_store_si128((__m128i *)(d8),      _mm_xor_si128(d0, s0));
+      _mm_store_si128((__m128i *)(d8 + 16), _mm_xor_si128(d1, s1));
+      _mm_store_si128((__m128i *)(d8 + 32), _mm_xor_si128(d2, s2));
+      _mm_store_si128((__m128i *)(d8 + 48), _mm_xor_si128(d3, s3));
+      s8 += 64;
+      d8 += 64;
     }
     while (s8 < (uint8_t *) rd.s_top) {
       ms = _mm_load_si128 ((__m128i *)(s8));
