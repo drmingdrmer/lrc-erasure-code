@@ -992,7 +992,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
   __m256i loset = _mm256_set1_epi8(0x0f);
 
   if (xor) {
-    while (sptr + 128 <= s_top) {
+    while (s_top - sptr >= 128) {
       __m256i v0 = _mm256_loadu_si256((const __m256i *)(sptr));
       __m256i v1 = _mm256_loadu_si256((const __m256i *)(sptr + 32));
       __m256i v2 = _mm256_loadu_si256((const __m256i *)(sptr + 64));
@@ -1023,7 +1023,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
       sptr += 128;
       dptr += 128;
     }
-    while (sptr + 32 <= s_top) {
+    while (s_top - sptr >= 32) {
       __m256i va = _mm256_loadu_si256((const __m256i *)sptr);
       __m256i r = _mm256_xor_si256(
           _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, va)),
@@ -1033,7 +1033,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
       sptr += 32;
       dptr += 32;
     }
-    if (sptr < s_top) {
+    if (s_top - sptr >= 16) {
       __m128i mth128 = _mm256_castsi256_si128(mth);
       __m128i mtl128 = _mm256_castsi256_si128(mtl);
       __m128i loset128 = _mm256_castsi256_si128(loset);
@@ -1045,7 +1045,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
       _mm_store_si128((__m128i *)dptr, r);
     }
   } else {
-    while (sptr + 128 <= s_top) {
+    while (s_top - sptr >= 128) {
       __m256i v0 = _mm256_loadu_si256((const __m256i *)(sptr));
       __m256i v1 = _mm256_loadu_si256((const __m256i *)(sptr + 32));
       __m256i v2 = _mm256_loadu_si256((const __m256i *)(sptr + 64));
@@ -1071,7 +1071,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
       sptr += 128;
       dptr += 128;
     }
-    while (sptr + 32 <= s_top) {
+    while (s_top - sptr >= 32) {
       __m256i va = _mm256_loadu_si256((const __m256i *)sptr);
       __m256i r = _mm256_xor_si256(
           _mm256_shuffle_epi8(mtl, _mm256_and_si256(loset, va)),
@@ -1080,7 +1080,7 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
       sptr += 32;
       dptr += 32;
     }
-    if (sptr < s_top) {
+    if (s_top - sptr >= 16) {
       __m128i mth128 = _mm256_castsi256_si128(mth);
       __m128i mtl128 = _mm256_castsi256_si128(mtl);
       __m128i loset128 = _mm256_castsi256_si128(loset);
@@ -1096,10 +1096,12 @@ gf_w8_split_multiply_region_avx2_core(uint8_t *sptr, uint8_t *dptr, uint8_t *s_t
 static inline int gf_w8_has_avx2(void)
 {
   static int avx2_state = -1;
-  if (avx2_state < 0) {
-    avx2_state = __builtin_cpu_supports("avx2") ? 1 : 0;
+  int state = __atomic_load_n(&avx2_state, __ATOMIC_RELAXED);
+  if (state < 0) {
+    state = __builtin_cpu_supports("avx2") ? 1 : 0;
+    __atomic_store_n(&avx2_state, state, __ATOMIC_RELAXED);
   }
-  return avx2_state;
+  return state;
 }
 #endif
 
@@ -1142,7 +1144,7 @@ gf_w8_split_multiply_region_sse(gf_t *gf, void *src, void *dest, gf_val_32_t val
   loset = _mm_set1_epi8 (0x0f);
 
   if (xor) {
-    while (sptr + 64 <= s_top) {
+    while (s_top - sptr >= 64) {
       __m128i v0 = _mm_load_si128 ((__m128i *)(sptr));
       __m128i v1 = _mm_load_si128 ((__m128i *)(sptr + 16));
       __m128i v2 = _mm_load_si128 ((__m128i *)(sptr + 32));
@@ -1178,7 +1180,7 @@ gf_w8_split_multiply_region_sse(gf_t *gf, void *src, void *dest, gf_val_32_t val
       sptr += 16;
     }
   } else {
-    while (sptr + 64 <= s_top) {
+    while (s_top - sptr >= 64) {
       __m128i v0 = _mm_load_si128 ((__m128i *)(sptr));
       __m128i v1 = _mm_load_si128 ((__m128i *)(sptr + 16));
       __m128i v2 = _mm_load_si128 ((__m128i *)(sptr + 32));

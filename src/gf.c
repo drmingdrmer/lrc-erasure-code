@@ -905,9 +905,9 @@ static void gf_unaligned_xor(void *src, void *dest, int bytes);
 __attribute__((target("avx2")))
 static void gf_xor_region_avx2(const uint8_t *s8, uint8_t *d8, int bytes)
 {
-  const uint8_t *end = s8 + bytes;
+  int rem = bytes;
 
-  while (s8 + 128 <= end) {
+  while (rem >= 128) {
     __m256i s0 = _mm256_loadu_si256((const __m256i *)(s8));
     __m256i s1 = _mm256_loadu_si256((const __m256i *)(s8 + 32));
     __m256i s2 = _mm256_loadu_si256((const __m256i *)(s8 + 64));
@@ -922,35 +922,41 @@ static void gf_xor_region_avx2(const uint8_t *s8, uint8_t *d8, int bytes)
     _mm256_storeu_si256((__m256i *)(d8 + 96), _mm256_xor_si256(d3, s3));
     s8 += 128;
     d8 += 128;
+    rem -= 128;
   }
-  while (s8 + 32 <= end) {
+  while (rem >= 32) {
     __m256i sv = _mm256_loadu_si256((const __m256i *)s8);
     __m256i dv = _mm256_loadu_si256((const __m256i *)d8);
     _mm256_storeu_si256((__m256i *)d8, _mm256_xor_si256(dv, sv));
     s8 += 32;
     d8 += 32;
+    rem -= 32;
   }
-  while (s8 + 16 <= end) {
+  while (rem >= 16) {
     __m128i sv = _mm_loadu_si128((const __m128i *)s8);
     __m128i dv = _mm_loadu_si128((const __m128i *)d8);
     _mm_storeu_si128((__m128i *)d8, _mm_xor_si128(dv, sv));
     s8 += 16;
     d8 += 16;
+    rem -= 16;
   }
-  while (s8 < end) {
+  while (rem > 0) {
     *d8 ^= *s8;
     s8++;
     d8++;
+    rem--;
   }
 }
 
 static inline int gf_xor_has_avx2(void)
 {
   static int avx2_state = -1;
-  if (avx2_state < 0) {
-    avx2_state = __builtin_cpu_supports("avx2") ? 1 : 0;
+  int state = __atomic_load_n(&avx2_state, __ATOMIC_RELAXED);
+  if (state < 0) {
+    state = __builtin_cpu_supports("avx2") ? 1 : 0;
+    __atomic_store_n(&avx2_state, state, __ATOMIC_RELAXED);
   }
-  return avx2_state;
+  return state;
 }
 #endif
 
@@ -988,7 +994,7 @@ void gf_multby_one(void *src, void *dest, int bytes, int xor)
       d8++;
       s8++;
     }
-    while (s8 + 64 <= (uint8_t *) rd.s_top) {
+    while ((uint8_t *) rd.s_top - s8 >= 64) {
       __m128i s0 = _mm_load_si128((__m128i *)(s8));
       __m128i s1 = _mm_load_si128((__m128i *)(s8 + 16));
       __m128i s2 = _mm_load_si128((__m128i *)(s8 + 32));
